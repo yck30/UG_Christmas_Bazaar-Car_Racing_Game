@@ -1,0 +1,850 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#0b1d3a">
+<title>Christmas Rush to the Bazaar</title>
+<style>
+  html, body { margin:0; height:100%; background:#0b1d3a; overflow:hidden; overscroll-behavior:none;
+    touch-action:none; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  body { display:flex; align-items:center; justify-content:center; }
+  canvas { display:block; touch-action:none; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<script>
+/* =====================================================================
+   CHRISTMAS RUSH TO THE BAZAAR  -  a 2D Christmas car racing game
+   Starring the Omoda C7.  One file. Works on phones (tap / swipe).
+
+   >>> DESIGNER'S CONTROL PANEL <<<
+   Change the numbers and words in the DESIGNER PANEL to change the game.
+   The "Meet the Omoda C7" product facts (INTRO) are LOCKED: trainers supply
+   them, please do not change them.
+   ===================================================================== */
+
+/* ---------- DESIGNER PANEL (safe to edit) ---------------------------- */
+const CONFIG = {
+  // --- Identity -------------------------------------------------------
+  title:   "Christmas Rush to the Bazaar",
+  creator: "Made by: Your Name",
+  carColor: "Moonlight Silver", // choose: "Moonlight Silver", "Carbon Crystal Black" or "Khaki White"
+  carImage: "",                 // optional: picture link to replace the drawn car
+
+  // --- Handling & Difficulty (Lever 1) --------------------------------
+  startSpeed: 240,              // starting speed (pixels per second)
+  maxSpeed:   560,              // top speed
+  speedRamp:  6,                // speed gained every second
+  steerSpeed: 14,               // lane-change snappiness (higher = sharper)
+  lives:      3,                // how many crashes you can survive
+  spawnGap:   270,              // distance between obstacle rows (smaller = harder)
+
+  // --- Festive Track & Rewards (Lever 2) -------------------------------
+  hazards: ["snowman", "candy", "reindeer"],   // remove or reorder to change the obstacles
+  giftPoints: 10,               // points per gift box
+  comboEvery: 5,                // gifts in a row needed to raise the multiplier
+  maxCombo:   5,                // highest multiplier
+  turboSeconds: 4,              // how long a turbo star lasts
+  turboBoost:   1.5,            // speed multiplier during turbo
+  snowCount:  80,               // number of snowflakes
+
+  // --- Juice & Sound (Lever 3) ----------------------------------------
+  sound: true,                  // false = silent game
+
+  // --- Showroom intro (trainer-controlled) ------------------------------
+  showIntro: true,              // false = skip the Omoda C7 intro scene
+  assetBase: "assets/",         // where the Omoda C7 photos are hosted (trainers provide this link)
+  assetData: {}                 // (advanced) photo data embedded directly; used by the standalone file
+};
+
+/* ---------- LOCKED: Omoda C7 intro scene (trainer-provided facts) ----- */
+const INTRO = {
+  host: "Santa Sam",
+  footer: "Specs shown are indicative. Ask Universal Chery Sabah for official details.",
+  cards: [
+    { img: "c7_front.jpg",    title: "Meet the Omoda C7!",
+      say: "Ho ho hello! I'm Santa Sam. Meet the all-new Omoda C7, the first Omoda | Jaecoo model designed for international markets. Spot that honeycomb grille and those sharp LED headlights?" },
+    { img: "c7_side.jpg",     title: "Sleek and Roomy",
+      say: "It's 4,621 mm long with a 2,700 mm wheelbase. Sleek on the outside, with plenty of space inside for the whole family." },
+    { img: "c7_top.jpg",      title: "A Roof Full of Sky",
+      say: "Look from above! A big glass roof lets the Christmas lights shine right in." },
+    { img: "c7_back.jpg",     title: "Lightning Tail Lights",
+      say: "At the back: lightning-bolt LED tail lights and a full-width light bar. You can spot it from far away!" },
+    { img: "c7_interior.jpg", title: "Tech Cockpit",
+      say: "Inside: a 15.6-inch touchscreen that can slide to the passenger side, an 8.88-inch digital cluster and 8 Sony speakers." },
+    { type: "specs",          title: "Power and Safety",
+      say: "One punchy 1.6-litre turbo petrol engine, 8 airbags and a full suite of driver-assist safety features. And you can pick from three colours!",
+      cols: [ { head: "1.6T PETROL", lines: ["197 PS / 290 Nm", "7-speed DCT", "19-inch wheels"] },
+              { head: "3 COLOURS", lines: ["Moonlight Silver", "Carbon Crystal Black", "Khaki White"] } ] },
+    { type: "race",           title: "Ready to Race?",
+      say: "Drive the C7 to the Universal Christmas Bazaar! Tap left or right to change lanes, grab the gifts and dodge the hazards." }
+  ]
+};
+
+/* ---------- LOCKED: the three approved Omoda C7 colours ---------------- */
+const COLOURS = [
+  { name: "Moonlight Silver",     hex: "#c3c8d0" },
+  { name: "Carbon Crystal Black", hex: "#3a3f4a" },
+  { name: "Khaki White",          hex: "#ece6d2" }
+];
+
+/* ---------------------------------------------------------------------
+   1. SETUP - the canvas, the road, the sizes
+   --------------------------------------------------------------------- */
+(function () {
+"use strict";
+
+const W = 360, H = 640;                      // the game world is always 360 x 640
+const ROAD_X = 48, ROAD_W = 264, LANES = 3;  // a 3-lane road
+const LANE_W = ROAD_W / LANES;
+const CAR_Y  = H - 122;
+
+const cv  = document.getElementById("game");
+const ctx = cv.getContext("2d");
+
+function resize() {                          // fit the game to ANY phone screen
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const s   = Math.min(window.innerWidth / W, window.innerHeight / H);
+  const cw  = Math.max(1, Math.floor(W * s)), ch = Math.max(1, Math.floor(H * s));
+  cv.style.width = cw + "px"; cv.style.height = ch + "px";
+  cv.width = Math.floor(cw * dpr); cv.height = Math.floor(ch * dpr);
+}
+window.addEventListener("resize", resize);
+window.addEventListener("orientationchange", () => setTimeout(resize, 150));
+resize();
+
+const laneX = i => ROAD_X + LANE_W * (i + 0.5);
+const rand  = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const m4    = n => ((n % 4) + 4) % 4;
+
+/* ---------------------------------------------------------------------
+   2. SOUND - tiny synthesizer (no audio files needed)
+   --------------------------------------------------------------------- */
+let AC = null, master = null, engOsc = null, engGain = null, muted = !CONFIG.sound;
+
+function audioInit() {                       // must be started by a tap (phone rule)
+  if (!CONFIG.sound) return;
+  try {
+    if (!AC) {
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      master = AC.createGain(); master.gain.value = muted ? 0 : 0.55; master.connect(AC.destination);
+      const lp = AC.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 420;
+      engOsc = AC.createOscillator(); engOsc.type = "sawtooth"; engOsc.frequency.value = 70;
+      engGain = AC.createGain(); engGain.gain.value = 0;
+      engOsc.connect(lp); lp.connect(engGain); engGain.connect(master); engOsc.start();
+    }
+    if (AC.state === "suspended") AC.resume();
+  } catch (e) { AC = null; }
+}
+function tone(f, d, type, v, delay, toF) {
+  if (!AC || muted) return;
+  const t0 = AC.currentTime + (delay || 0);
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || "sine"; o.frequency.setValueAtTime(f, t0);
+  if (toF) o.frequency.exponentialRampToValueAtTime(toF, t0 + d);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(v || 0.2, t0 + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+  o.connect(g); g.connect(master); o.start(t0); o.stop(t0 + d + 0.03);
+}
+function noiseBurst(d, v) {
+  if (!AC || muted) return;
+  const n = Math.floor(AC.sampleRate * d), buf = AC.createBuffer(1, n, AC.sampleRate), data = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const src = AC.createBufferSource(), g = AC.createGain();
+  src.buffer = buf; g.gain.value = v || 0.3; src.connect(g); g.connect(master); src.start();
+}
+const sfx = {
+  gift:  () => { tone(880, 0.1, "triangle", 0.22); tone(1320, 0.16, "triangle", 0.2, 0.08); },
+  turbo: () => { tone(300, 0.5, "sawtooth", 0.16, 0, 1400); },
+  crash: () => { noiseBurst(0.35, 0.5); tone(160, 0.3, "square", 0.2, 0, 50); },
+  smash: () => { noiseBurst(0.18, 0.3); tone(600, 0.12, "square", 0.12, 0, 200); },
+  steer: () => { tone(520, 0.05, "sine", 0.05); },
+  page:  () => { tone(700, 0.07, "triangle", 0.12); tone(940, 0.08, "triangle", 0.1, 0.05); },
+  start: () => { [523, 659, 784, 1046].forEach((f, i) => tone(f, 0.18, "triangle", 0.2, i * 0.11)); },
+  over:  () => { [784, 659, 523, 392].forEach((f, i) => tone(f, 0.28, "triangle", 0.2, i * 0.18)); }
+};
+function setMuted(m) { muted = m; if (master) master.gain.value = m ? 0 : 0.55; }
+
+/* ---------------------------------------------------------------------
+   3. GAME STATE
+   --------------------------------------------------------------------- */
+let state = "title";            // "title" -> "intro" -> "play" -> "over"
+let paused = false;
+let S = null;                   // the current run
+let best = 0;
+try { best = parseInt(localStorage.getItem("kb_xmas_best") || "0", 10) || 0; } catch (e) {}
+let lastStateChange = 0;
+let colourIdx = Math.max(0, COLOURS.findIndex(c => c.name === CONFIG.carColor));
+const bodyColour = () => COLOURS[colourIdx].hex;
+let swatches = [];                                   // clickable colour dots on the title screen
+let customCar = null;
+if (CONFIG.carImage) { customCar = new Image(); customCar.src = CONFIG.carImage; }
+
+// intro scene state
+let introIdx = 0, introChars = 0, introT = 0;
+const photos = {};                                   // loaded photos
+function loadPhotos() {
+  for (const c of INTRO.cards) {
+    if (!c.img || photos[c.img]) continue;
+    const im = new Image(), rec = { im, ok: false, failed: false };
+    im.onload  = () => { rec.ok = true; };
+    im.onerror = () => { rec.failed = true; };
+    im.src = (CONFIG.assetData && CONFIG.assetData[c.img]) || (CONFIG.assetBase + c.img);
+    photos[c.img] = rec;
+  }
+}
+loadPhotos();
+
+const snow = [];
+for (let i = 0; i < CONFIG.snowCount; i++) {
+  snow.push({ x: rand(0, W), y: rand(0, H), r: rand(1, 3), vy: rand(30, 90), vx: rand(-15, 15) });
+}
+
+function newRun() {
+  S = { t: 0, score: 0, speed: CONFIG.startSpeed, scroll: 0, lives: CONFIG.lives,
+        combo: 1, streak: 0, turbo: 0, invin: 0, shake: 0, nextSpawn: 340,
+        obs: [], picks: [], parts: [], floats: [],
+        car: { lane: 1, x: laneX(1), tilt: 0 }, newBest: false };
+}
+newRun();
+
+function changeState(s) { state = s; lastStateChange = performance.now(); }
+
+function startRun() {
+  audioInit(); newRun(); sfx.start(); changeState("play"); paused = false;
+}
+function beginFromTitle() {                      // title -> intro (or straight to the race)
+  audioInit();
+  if (CONFIG.showIntro && INTRO.cards.length) { introIdx = 0; introChars = 0; introT = 0; sfx.page(); changeState("intro"); }
+  else startRun();
+}
+function introNext() {
+  if (state !== "intro") return;
+  const card = INTRO.cards[introIdx];
+  if (introChars < card.say.length) { introChars = card.say.length; return; }       // finish the typing first
+  if (introIdx >= INTRO.cards.length - 1) { startRun(); return; }
+  introIdx++; introChars = 0; introT = 0; sfx.page();
+}
+function introPrev() {
+  if (state !== "intro" || introIdx === 0) return;
+  introIdx--; introChars = INTRO.cards[introIdx].say.length; introT = 0; sfx.page();
+}
+function introSkip() { if (state === "intro") startRun(); }
+
+function endRun() {
+  changeState("over");
+  const sc = Math.floor(S.score);
+  if (sc > best) { best = sc; S.newBest = true; try { localStorage.setItem("kb_xmas_best", String(best)); } catch (e) {} }
+  sfx.over();
+}
+
+/* ---------------------------------------------------------------------
+   4. INPUT - tap left/right half, swipe, or arrow keys
+   --------------------------------------------------------------------- */
+function moveLane(dir) {
+  if (state !== "play" || paused) return;
+  const c = S.car, n = clamp(c.lane + dir, 0, LANES - 1);
+  if (n !== c.lane) { c.lane = n; sfx.steer(); puff(c.x, CAR_Y + 34, 4, "#ffffff"); }
+}
+function toWorld(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+}
+function hitMute(p) { return state === "intro" ? (p.x < 52 && p.y < 46) : (p.x > W - 52 && p.y < 46); }
+function hitSkip(p) { return state === "intro" && p.x > W - 96 && p.y < 46; }
+
+let down = null;
+cv.addEventListener("pointerdown", e => {
+  e.preventDefault();
+  down = toWorld(e);
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+});
+cv.addEventListener("pointerup", e => {
+  e.preventDefault();
+  const p = toWorld(e), d = down || p; down = null;
+  audioInit();
+  if (hitMute(p) && hitMute(d)) { setMuted(!muted); return; }
+  if (hitSkip(p) && hitSkip(d)) { introSkip(); return; }
+  if (paused) { paused = false; return; }
+  const dx = p.x - d.x;
+  if (state === "title") {
+    const hit = swatches.findIndex(w => Math.hypot(p.x - w.x, p.y - w.y) < w.r + 8);
+    if (hit >= 0) { colourIdx = hit; sfx.page(); return; }
+    beginFromTitle(); return;
+  }
+  if (state === "intro") {
+    if (Math.abs(dx) > 40) { dx < 0 ? introNext() : introPrev(); } else introNext();
+    return;
+  }
+  if (state === "over") { if (performance.now() - lastStateChange > 600) startRun(); return; }
+  if (Math.abs(dx) > 35) moveLane(dx > 0 ? 1 : -1);          // swipe
+  else moveLane(p.x < W / 2 ? -1 : 1);                       // tap left / right half
+});
+cv.addEventListener("pointercancel", () => { down = null; });
+window.addEventListener("keydown", e => {
+  audioInit();
+  const k = e.key;
+  if (state === "intro") {
+    if (k === "ArrowRight" || k === " " || k === "Enter") introNext();
+    else if (k === "ArrowLeft") introPrev();
+    else if (k === "Escape") introSkip();
+    return;
+  }
+  if (k === "ArrowLeft" || k === "a" || k === "A") moveLane(-1);
+  else if (k === "ArrowRight" || k === "d" || k === "D") moveLane(1);
+  else if (k === " " || k === "Enter") {
+    if (paused) paused = false;
+    else if (state === "title") beginFromTitle();
+    else if (state === "over" && performance.now() - lastStateChange > 600) startRun();
+  } else if (k === "m" || k === "M") setMuted(!muted);
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) { if (state === "play") paused = true; if (AC && AC.state === "running") AC.suspend(); }
+  else if (AC && AC.state === "suspended") AC.resume();
+});
+document.addEventListener("contextmenu", e => e.preventDefault());
+
+/* ---------------------------------------------------------------------
+   5. SPAWNING - obstacles, gifts, turbo stars (always leaves a free lane)
+   --------------------------------------------------------------------- */
+function spawnRow() {
+  const lanes = [0, 1, 2].sort(() => Math.random() - 0.5);
+  const hard = S.t > 25 && Math.random() < Math.min(0.6, (S.t - 25) / 80);   // two-obstacle rows later on
+  const count = hard ? 2 : (Math.random() < 0.8 ? 1 : 0);
+  const types = CONFIG.hazards.length ? CONFIG.hazards : ["snowman"];
+  for (let i = 0; i < count; i++) {
+    const type = types[Math.floor(Math.random() * types.length)];
+    S.obs.push({ type, lane: lanes[i], x: laneX(lanes[i]), y: -60, phase: rand(0, 6.28), dead: false });
+  }
+  const free = lanes.slice(count);                  // lanes with no obstacle
+  const lane = free[Math.floor(Math.random() * free.length)];
+  if (Math.random() < 0.7) {
+    const turboChance = S.turbo > 0 ? 0 : 0.1;
+    const type = Math.random() < turboChance ? "turbo" : "gift";
+    S.picks.push({ type, lane, x: laneX(lane), y: -60 - rand(0, 40), tint: Math.floor(Math.random() * 4) });
+  }
+}
+
+/* ---------------------------------------------------------------------
+   6. PARTICLES + FLOATING TEXT
+   --------------------------------------------------------------------- */
+function puff(x, y, n, color) {
+  for (let i = 0; i < n; i++)
+    S.parts.push({ x, y, vx: rand(-40, 40), vy: rand(20, 90), life: rand(0.3, 0.6), max: 0.6, r: rand(2, 4), color });
+}
+function burst(x, y, n, color) {
+  for (let i = 0; i < n; i++) {
+    const a = rand(0, 6.28), v = rand(60, 200);
+    S.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rand(0.4, 0.8), max: 0.8, r: rand(2, 5), color });
+  }
+}
+function floatText(x, y, text, color) { S.floats.push({ x, y, text, color, life: 1 }); }
+
+/* ---------------------------------------------------------------------
+   7. UPDATE - the heart of the game loop (physics + collisions)
+   --------------------------------------------------------------------- */
+function hitbox(o) {
+  if (o.type === "snowman")  return { x: o.x - 17, y: o.y - 28, w: 34, h: 54 };
+  if (o.type === "candy")    return { x: o.x - 36, y: o.y - 8,  w: 72, h: 16 };
+  return { x: o.x - 16, y: o.y - 20, w: 32, h: 40 };            // reindeer
+}
+function overlap(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+
+function update(dt) {
+  // snow always falls
+  for (const f of snow) {
+    f.y += (f.vy + (S ? S.speed * 0.15 : 0)) * dt; f.x += f.vx * dt;
+    if (f.y > H + 5) { f.y = -5; f.x = rand(0, W); }
+    if (f.x < -5) f.x = W + 5; else if (f.x > W + 5) f.x = -5;
+  }
+  if (state === "intro") {                                    // typewriter dialogue
+    introT += dt;
+    const say = INTRO.cards[introIdx].say;
+    introChars = Math.min(say.length, introChars + dt * 55);
+    return;
+  }
+  if (state !== "play") { S.scroll += 90 * dt; stepParts(dt); return; }
+  if (paused) return;
+
+  S.t += dt;
+  S.speed = Math.min(CONFIG.maxSpeed, S.speed + CONFIG.speedRamp * dt);
+  const sp = S.speed * (S.turbo > 0 ? CONFIG.turboBoost : 1);
+  S.scroll += sp * dt;
+  S.score  += sp * dt * 0.04;
+  S.turbo = Math.max(0, S.turbo - dt);
+  S.invin = Math.max(0, S.invin - dt);
+  S.shake = Math.max(0, S.shake - dt);
+
+  // steering: glide toward the chosen lane
+  const c = S.car, tx = laneX(c.lane);
+  c.x += (tx - c.x) * (1 - Math.exp(-CONFIG.steerSpeed * dt));
+  c.tilt = clamp((tx - c.x) * 0.012, -0.35, 0.35);
+
+  // exhaust + turbo flames
+  if (Math.random() < 0.5) puff(c.x + rand(-8, 8), CAR_Y + 42, 1, S.turbo > 0 ? "#ffb347" : "#ffffff");
+
+  // spawn rows by DISTANCE, but never closer than ~0.55 s apart (so it stays fair at top speed)
+  S.nextSpawn -= sp * dt;
+  if (S.nextSpawn <= 0) { spawnRow(); S.nextSpawn = Math.max(CONFIG.spawnGap, sp * 0.6) * rand(0.9, 1.3); }
+
+  // move things down the screen
+  for (const o of S.obs) {
+    o.y += sp * dt;
+    if (o.type === "reindeer") o.x = laneX(o.lane) + Math.sin(S.t * 3 + o.phase) * 14;
+  }
+  for (const p of S.picks) p.y += sp * dt;
+
+  // collisions
+  const car = { x: c.x - 13, y: CAR_Y - 32, w: 26, h: 62 };
+  for (const o of S.obs) {
+    if (o.dead || !overlap(car, hitbox(o))) continue;
+    o.dead = true;
+    if (S.turbo > 0) {                                     // turbo smashes through!
+      burst(o.x, o.y, 14, "#ffb347"); sfx.smash(); S.score += 5; floatText(o.x, o.y, "SMASH!", "#ffb347");
+    } else if (S.invin <= 0) {                             // crash
+      S.lives--; S.combo = 1; S.streak = 0; S.invin = 1.6; S.shake = 0.35;
+      burst(o.x, o.y, 22, "#ffffff"); sfx.crash(); floatText(c.x, CAR_Y - 44, "OUCH!", "#ff6b6b");
+      if (S.lives <= 0) { endRun(); return; }
+    }
+  }
+  for (const p of S.picks) {
+    if (p.got) continue;
+    if (Math.abs(p.x - c.x) < 28 && Math.abs(p.y - CAR_Y) < 40) {
+      p.got = true;
+      if (p.type === "gift") {
+        S.streak++; S.combo = Math.min(CONFIG.maxCombo, 1 + Math.floor(S.streak / CONFIG.comboEvery));
+        const pts = CONFIG.giftPoints * S.combo; S.score += pts;
+        burst(p.x, p.y, 12, "#ffd700"); sfx.gift(); floatText(p.x, p.y, "+" + pts, "#ffd700");
+        if (S.streak > 0 && S.streak % CONFIG.comboEvery === 0 && S.combo > 1) floatText(c.x, CAR_Y - 64, "COMBO x" + S.combo + "!", "#7CFC00");
+      } else {
+        S.turbo = CONFIG.turboSeconds; burst(p.x, p.y, 18, "#ffb347"); sfx.turbo(); floatText(c.x, CAR_Y - 64, "TURBO!", "#ffb347");
+      }
+    }
+  }
+  S.obs   = S.obs.filter(o => !o.dead && o.y < H + 80);
+  S.picks = S.picks.filter(p => !p.got && p.y < H + 60);
+  stepParts(dt);
+
+  // engine sound follows speed
+  if (AC && engOsc) {
+    engOsc.frequency.setTargetAtTime(55 + sp * 0.16, AC.currentTime, 0.1);
+    engGain.gain.setTargetAtTime(muted ? 0 : 0.05, AC.currentTime, 0.1);
+  }
+}
+function stepParts(dt) {
+  for (const p of S.parts) { p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt; }
+  S.parts = S.parts.filter(p => p.life > 0);
+  for (const f of S.floats) { f.y -= 40 * dt; f.life -= dt; }
+  S.floats = S.floats.filter(f => f.life > 0);
+  if (state !== "play" && AC && engGain) engGain.gain.setTargetAtTime(0, AC.currentTime, 0.1);
+}
+
+/* ---------------------------------------------------------------------
+   8. DRAWING - everything is drawn with simple shapes
+   --------------------------------------------------------------------- */
+function rr(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function circle(x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, 6.2832); ctx.fill(); }
+function glow(x, y, r, rgb, a) {
+  const g = ctx.createRadialGradient(x, y, 2, x, y, r);
+  g.addColorStop(0, "rgba(" + rgb + "," + a + ")"); g.addColorStop(1, "rgba(" + rgb + ",0)");
+  ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function shade(hex, amt) {                                    // lighten (+) or darken (-) a colour
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || ""); if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const f = v => clamp(Math.round(v + (amt > 0 ? (255 - v) * amt : v * amt)), 0, 255);
+  return "rgb(" + f(n >> 16) + "," + f((n >> 8) & 255) + "," + f(n & 255) + ")";
+}
+const BULBS = ["#ff4d4d", "#ffd93d", "#4dff88", "#4dc3ff"];
+
+function drawWorld() {
+  const t = S.t, sc = S.scroll;
+  ctx.fillStyle = "#dbe8f6"; ctx.fillRect(0, 0, W, H);                         // snowy ground
+  ctx.fillStyle = "#262b36"; ctx.fillRect(ROAD_X, 0, ROAD_W, H);               // road
+
+  // candy-cane curbs (red / white)
+  const P3 = 40, o3 = sc % P3, n3 = Math.floor(sc / P3);
+  for (let k = -1; k * P3 < H + P3; k++) {
+    ctx.fillStyle = ((n3 - k) % 2 === 0) ? "#e63946" : "#ffffff";
+    const y = o3 + k * P3;
+    ctx.fillRect(ROAD_X - 8, y, 8, P3); ctx.fillRect(ROAD_X + ROAD_W, y, 8, P3);
+  }
+  // lane dashes
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  const P2 = 60, o2 = sc % P2;
+  for (let i = 1; i < LANES; i++)
+    for (let y = -P2 + o2; y < H; y += P2) ctx.fillRect(ROAD_X + LANE_W * i - 2, y, 4, 30);
+
+  // street lights + Christmas trees on both sides
+  const P = 140, o1 = sc % P, n1 = Math.floor(sc / P);
+  for (let k = -1; k * P < H + P; k++) {
+    const idx = n1 - k, y = o1 + k * P;
+    for (const side of [-1, 1]) {
+      const px = side < 0 ? ROAD_X - 24 : ROAD_X + ROAD_W + 24;
+      const col = BULBS[m4(idx + Math.floor(t * 2) + (side < 0 ? 0 : 2))];
+      const g = ctx.createRadialGradient(px, y, 2, px, y, 22);
+      g.addColorStop(0, col); g.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.globalAlpha = 0.55; ctx.fillStyle = g; ctx.fillRect(px - 22, y - 22, 44, 44); ctx.globalAlpha = 1;
+      circle(px, y, 5, col); circle(px, y, 2, "#ffffff");
+      const tx = side < 0 ? 22 : W - 22, ty = y + P / 2;
+      ctx.fillStyle = "#1b6b3a";
+      for (let j = 0; j < 3; j++) { ctx.beginPath(); ctx.moveTo(tx, ty - 20 + j * 9); ctx.lineTo(tx - 15 + j * 2, ty - 4 + j * 9); ctx.lineTo(tx + 15 - j * 2, ty - 4 + j * 9); ctx.fill(); }
+      ctx.fillStyle = "#5b3a1e"; ctx.fillRect(tx - 2, ty + 12, 4, 6);
+      circle(tx - 6, ty + 2, 2, BULBS[m4(idx + 1)]); circle(tx + 5, ty - 4, 2, BULBS[m4(idx + 3)]); circle(tx, ty + 8, 2, BULBS[m4(idx)]);
+    }
+  }
+}
+
+/* The cartoon Omoda C7 (top view). Nose points UP. Length 78, width 40. */
+function drawC7(x, y, tilt, scale) {
+  const sc = scale || 1, body = bodyColour();
+  ctx.save(); ctx.translate(x, y); ctx.rotate(tilt); ctx.scale(sc, sc);
+  ctx.lineJoin = "round"; ctx.lineCap = "round";
+  // soft shadow
+  ctx.fillStyle = "rgba(0,0,0,0.28)"; rr(-19, -34, 44, 78, 14); ctx.fill();
+  // wheels peeking out
+  ctx.fillStyle = "#14161b";
+  for (const sx of [-1, 1]) for (const wy of [-26, 12]) { rr(sx < 0 ? -25 : 17, wy, 8, 18, 3); ctx.fill(); }
+  // wing mirrors
+  for (const sx of [-1, 1]) {
+    ctx.fillStyle = body; ctx.strokeStyle = "#16302a"; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(sx * 23.5, -10, 4.2, 2.6, sx * 0.4, 0, 6.28); ctx.fill(); ctx.stroke();
+  }
+  // body
+  const g = ctx.createLinearGradient(-20, 0, 20, 0);
+  g.addColorStop(0, shade(body, -0.18)); g.addColorStop(0.45, shade(body, 0.22)); g.addColorStop(1, shade(body, -0.22));
+  const hx = parseInt(body.slice(1), 16), lum = ((hx >> 16) * 0.3 + ((hx >> 8) & 255) * 0.6 + (hx & 255) * 0.1);
+  ctx.fillStyle = g; ctx.strokeStyle = lum < 110 ? "#b9cde0" : "#16302a"; ctx.lineWidth = lum < 110 ? 1.6 : 1.8;
+  ctx.beginPath();
+  ctx.moveTo(-14, -38); ctx.quadraticCurveTo(0, -43, 14, -38);
+  ctx.bezierCurveTo(19, -35, 20, -22, 20, -10);
+  ctx.lineTo(20, 28); ctx.quadraticCurveTo(20, 40, 10, 40); ctx.lineTo(-10, 40); ctx.quadraticCurveTo(-20, 40, -20, 28);
+  ctx.lineTo(-20, -10); ctx.bezierCurveTo(-20, -22, -19, -35, -14, -38);
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+  // hood highlight
+  ctx.strokeStyle = "rgba(255,255,255,0.35)"; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(-9, -34); ctx.quadraticCurveTo(-12, -24, -11, -14); ctx.moveTo(9, -34); ctx.quadraticCurveTo(12, -24, 11, -14); ctx.stroke();
+  // windscreen
+  ctx.fillStyle = "#1d3139"; ctx.beginPath();
+  ctx.moveTo(-15, -9); ctx.quadraticCurveTo(0, -14, 15, -9); ctx.lineTo(17, -20); ctx.quadraticCurveTo(0, -25, -17, -20); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = "rgba(190,230,255,0.35)"; ctx.beginPath(); ctx.moveTo(-12, -12); ctx.lineTo(-5, -12); ctx.lineTo(-3, -20); ctx.lineTo(-11, -20); ctx.closePath(); ctx.fill();
+  // glass roof (two panels)
+  ctx.fillStyle = "#0e1818"; rr(-11, -3, 22, 24, 4); ctx.fill();
+  ctx.fillStyle = "rgba(120,200,230,0.22)"; rr(-9, -1, 8, 20, 3); ctx.fill();
+  ctx.strokeStyle = shade(body, -0.35); ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-11, 9); ctx.lineTo(11, 9); ctx.stroke();
+  // roof rails
+  ctx.strokeStyle = shade(body, -0.4); ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(-15, -5); ctx.lineTo(-15, 25); ctx.moveTo(15, -5); ctx.lineTo(15, 25); ctx.stroke();
+  // rear window
+  ctx.fillStyle = "#1d3139"; rr(-13, 27, 26, 7, 3); ctx.fill();
+  // LED headlights
+  ctx.fillStyle = "#fffbd0";
+  for (const sx of [-1, 1]) { ctx.beginPath(); ctx.moveTo(sx * 6, -39); ctx.lineTo(sx * 17, -36); ctx.lineTo(sx * 17, -33); ctx.lineTo(sx * 6, -36); ctx.closePath(); ctx.fill(); }
+  // lightning-bolt tail lights + full-width bar
+  ctx.strokeStyle = "#ff2a2a"; ctx.lineWidth = 2.2;
+  for (const sx of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(sx * 17, 38); ctx.lineTo(sx * 13, 35); ctx.lineTo(sx * 10, 39); ctx.lineTo(sx * 6.5, 35.5); ctx.lineTo(sx * 3.5, 38.5); ctx.stroke();
+  }
+  ctx.lineWidth = 1.2; ctx.beginPath(); ctx.moveTo(-3, 38.5); ctx.lineTo(3, 38.5); ctx.stroke();
+  ctx.restore();
+}
+
+function drawCar() {
+  const c = S.car;
+  // headlight beams
+  const g = ctx.createLinearGradient(0, CAR_Y - 38, 0, CAR_Y - 260);
+  g.addColorStop(0, "rgba(255,244,170,0.35)"); g.addColorStop(1, "rgba(255,244,170,0)");
+  ctx.fillStyle = g;
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(c.x + s * 11, CAR_Y - 38); ctx.lineTo(c.x + s * 11 - 16, CAR_Y - 260); ctx.lineTo(c.x + s * 11 + 16, CAR_Y - 260); ctx.closePath(); ctx.fill();
+  }
+  if (S.turbo > 0) {                                                                              // turbo flames
+    ctx.fillStyle = "#ffb347"; ctx.beginPath(); ctx.moveTo(c.x - 10, CAR_Y + 40); ctx.lineTo(c.x, CAR_Y + 40 + rand(26, 44)); ctx.lineTo(c.x + 10, CAR_Y + 40); ctx.fill();
+  }
+  if (state === "play" && S.invin > 0 && Math.floor(S.t * 14) % 2 === 0) ctx.globalAlpha = 0.35;
+  if (customCar && customCar.complete && customCar.naturalWidth) {
+    ctx.save(); ctx.translate(c.x, CAR_Y); ctx.rotate(c.tilt); ctx.drawImage(customCar, -24, -42, 48, 84); ctx.restore();
+  } else drawC7(c.x, CAR_Y, c.tilt, 1);
+  ctx.globalAlpha = 1;
+}
+
+function drawSnowman(x, y) {
+  ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.beginPath(); ctx.ellipse(x + 4, y + 26, 20, 7, 0, 0, 6.28); ctx.fill();
+  circle(x, y + 12, 16, "#ffffff"); circle(x, y - 8, 12, "#ffffff"); circle(x, y - 24, 9, "#ffffff");
+  ctx.fillStyle = "#222"; ctx.fillRect(x - 8, y - 38, 16, 8); ctx.fillRect(x - 11, y - 31, 22, 3);   // hat
+  circle(x - 3, y - 26, 1.6, "#111"); circle(x + 3, y - 26, 1.6, "#111");
+  ctx.fillStyle = "#ff8c00"; ctx.beginPath(); ctx.moveTo(x, y - 23); ctx.lineTo(x + 11, y - 21); ctx.lineTo(x, y - 19); ctx.fill();
+  circle(x, y - 8, 1.8, "#c0392b"); circle(x, y + 1, 1.8, "#c0392b"); circle(x, y + 10, 1.8, "#c0392b");
+}
+function drawCandy(x, y) {
+  ctx.fillStyle = "rgba(0,0,0,0.2)"; rr(x - 36, y - 2, 76, 16, 6); ctx.fill();
+  ctx.save(); rr(x - 38, y - 9, 76, 16, 7); ctx.clip();
+  for (let i = 0; i < 8; i++) { ctx.fillStyle = i % 2 ? "#ffffff" : "#e63946"; ctx.fillRect(x - 38 + i * 9.5, y - 9, 9.5, 16); }
+  ctx.restore();
+  ctx.strokeStyle = "#b21f2d"; ctx.lineWidth = 1.5; rr(x - 38, y - 9, 76, 16, 7); ctx.stroke();
+}
+function drawReindeer(x, y, t) {
+  const hop = Math.abs(Math.sin(t * 6)) * 4;
+  y -= hop;
+  ctx.fillStyle = "rgba(0,0,0,0.2)"; ctx.beginPath(); ctx.ellipse(x, y + 28 + hop, 16, 5, 0, 0, 6.28); ctx.fill();
+  ctx.fillStyle = "#6b4423"; ctx.fillRect(x - 10, y + 12, 4, 14); ctx.fillRect(x + 6, y + 12, 4, 14);
+  ctx.fillStyle = "#8b5a2b"; ctx.beginPath(); ctx.ellipse(x, y + 10, 15, 12, 0, 0, 6.28); ctx.fill();
+  ctx.strokeStyle = "#e8d8a0"; ctx.lineWidth = 3; ctx.lineCap = "round";
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(s * 5 + x, y - 14); ctx.lineTo(s * 12 + x, y - 28); ctx.moveTo(s * 9 + x, y - 22); ctx.lineTo(s * 17 + x, y - 22); ctx.stroke(); }
+  circle(x, y - 6, 11, "#a0692f");
+  circle(x - 4, y - 9, 1.8, "#111"); circle(x + 4, y - 9, 1.8, "#111");
+  circle(x, y - 1, 4.5, "#e60000"); circle(x - 1.2, y - 2.4, 1.2, "#ff9a9a");
+}
+function drawGift(p, t) {
+  const bob = Math.sin(t * 5 + p.x) * 2, x = p.x, y = p.y + bob;
+  const cols = ["#e63946", "#2a9d8f", "#4361ee", "#9b5de5"], col = cols[p.tint % 4];
+  glow(x, y, 26 + Math.sin(t * 6) * 2, "255,226,110", 0.8);
+  ctx.fillStyle = col; rr(x - 13, y - 11, 26, 24, 3); ctx.fill();
+  ctx.fillStyle = "#ffd700"; ctx.fillRect(x - 2.5, y - 11, 5, 24); ctx.fillRect(x - 13, y - 1.5, 26, 5);
+  circle(x - 5, y - 14, 5, "#ffd700"); circle(x + 5, y - 14, 5, "#ffd700"); circle(x, y - 12, 2.5, "#b8860b");
+}
+function drawTurbo(p, t) {
+  const x = p.x, y = p.y, pulse = 1 + Math.sin(t * 8) * 0.12;
+  glow(x, y, 30 * pulse, "255,140,0", 0.85);
+  ctx.fillStyle = "#ffd700"; ctx.strokeStyle = "#ff8c00"; ctx.lineWidth = 2; ctx.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = (i % 2 ? 8 : 17) * pulse; ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  ctx.closePath(); ctx.fill(); ctx.stroke();
+}
+function drawThings() {
+  for (const p of S.picks) p.type === "gift" ? drawGift(p, S.t) : drawTurbo(p, S.t);
+  for (const o of S.obs) {
+    if (o.type === "snowman") drawSnowman(o.x, o.y);
+    else if (o.type === "candy") drawCandy(o.x, o.y);
+    else drawReindeer(o.x, o.y, S.t);
+  }
+}
+function drawParts() {
+  for (const p of S.parts) { ctx.globalAlpha = clamp(p.life / p.max, 0, 1); circle(p.x, p.y, p.r, p.color); }
+  ctx.globalAlpha = 1;
+  ctx.textAlign = "center"; ctx.font = "bold 18px Arial";
+  for (const f of S.floats) {
+    ctx.globalAlpha = clamp(f.life, 0, 1);
+    ctx.lineWidth = 4; ctx.strokeStyle = "rgba(0,0,0,0.6)"; ctx.strokeText(f.text, f.x, f.y);
+    ctx.fillStyle = f.color; ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.globalAlpha = 1;
+}
+function drawSnow() {
+  ctx.fillStyle = "rgba(255,255,255,0.85)";
+  for (const f of snow) { ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.28); ctx.fill(); }
+}
+function heart(x, y, s, color) {
+  ctx.fillStyle = color; ctx.beginPath();
+  ctx.moveTo(x, y + s * 0.35);
+  ctx.bezierCurveTo(x - s, y - s * 0.4, x - s * 0.3, y - s * 0.9, x, y - s * 0.3);
+  ctx.bezierCurveTo(x + s * 0.3, y - s * 0.9, x + s, y - s * 0.4, x, y + s * 0.35); ctx.fill();
+}
+function text(str, x, y, size, color, align, weight) {
+  ctx.font = (weight || "bold") + " " + size + "px Arial"; ctx.textAlign = align || "left"; ctx.textBaseline = "alphabetic";
+  ctx.lineWidth = Math.max(3, size / 6); ctx.lineJoin = "round"; ctx.strokeStyle = "rgba(10,25,60,0.85)";
+  ctx.strokeText(str, x, y); ctx.fillStyle = color; ctx.fillText(str, x, y);
+}
+function plain(str, x, y, size, color, align, weight) {          // text without outline
+  ctx.font = (weight || "normal") + " " + size + "px Arial"; ctx.textAlign = align || "left"; ctx.textBaseline = "alphabetic";
+  ctx.fillStyle = color; ctx.fillText(str, x, y);
+}
+function wrapLines(str, maxW, size, weight) {
+  ctx.font = (weight || "bold") + " " + size + "px Arial";
+  const words = str.split(" "), lines = []; let line = "";
+  for (const w of words) {
+    const test = line ? line + " " + w : w;
+    if (ctx.measureText(test).width > maxW && line) { lines.push(line); line = w; } else line = test;
+  }
+  if (line) lines.push(line); return lines;
+}
+function drawMute(cx) {
+  cx = cx === undefined ? W - 26 : cx;
+  circle(cx, 26, 17, "rgba(10,25,60,0.6)");
+  ctx.fillStyle = "#fff"; ctx.fillRect(cx - 9, 22, 6, 8);
+  ctx.beginPath(); ctx.moveTo(cx - 3, 22); ctx.lineTo(cx + 4, 17); ctx.lineTo(cx + 4, 35); ctx.lineTo(cx - 3, 30); ctx.fill();
+  ctx.strokeStyle = muted ? "#ff6b6b" : "#fff"; ctx.lineWidth = 2.5; ctx.lineCap = "round";
+  ctx.beginPath();
+  if (muted) { ctx.moveTo(cx + 8, 21); ctx.lineTo(cx + 17, 31); ctx.moveTo(cx + 17, 21); ctx.lineTo(cx + 8, 31); }
+  else { ctx.arc(cx + 4, 26, 7, -0.9, 0.9); ctx.moveTo(cx + 4 + 11 * Math.cos(-0.9), 26 + 11 * Math.sin(-0.9)); ctx.arc(cx + 4, 26, 11, -0.9, 0.9); }
+  ctx.stroke();
+}
+function drawHUD() {
+  text(String(Math.floor(S.score)), 14, 34, 28, "#ffffff", "left");
+  text("BEST " + best, 14, 54, 13, "#ffd700", "left");
+  for (let i = 0; i < CONFIG.lives; i++) heart(24 + i * 24, 76, 9, i < S.lives ? "#ff4d6d" : "rgba(255,255,255,0.3)");
+  if (S.combo > 1) text("x" + S.combo, 24 + CONFIG.lives * 24 + 4, 82, 20, "#7CFC00", "left");
+  if (S.turbo > 0) {
+    ctx.fillStyle = "rgba(10,25,60,0.6)"; rr(W / 2 - 60, 12, 120, 14, 7); ctx.fill();
+    ctx.fillStyle = "#ffb347"; rr(W / 2 - 60, 12, 120 * (S.turbo / CONFIG.turboSeconds), 14, 7); ctx.fill();
+  }
+  const kmh = Math.round(S.speed * (S.turbo > 0 ? CONFIG.turboBoost : 1) * 0.3);
+  text(kmh + " km/h", 14, H - 14, 14, "#ffffff", "left");
+  drawMute();
+}
+function panel(y, h) { ctx.fillStyle = "rgba(10,25,60,0.82)"; rr(28, y, W - 56, h, 20); ctx.fill(); ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 3; rr(28, y, W - 56, h, 20); ctx.stroke(); }
+
+function drawTitle() {
+  panel(88, 404);
+  const lines = wrapLines(CONFIG.title, W - 100, 32);
+  lines.forEach((l, i) => text(l, W / 2, 138 + i * 38, 32, "#ffffff", "center"));
+  let y = 138 + lines.length * 38 - 6;
+  text("starring the OMODA C7", W / 2, y, 14, "#7fe0c8", "center"); y += 22;
+  text(CONFIG.creator, W / 2, y, 14, "#ffd700", "center"); y += 30;
+  text("Pick your car colour", W / 2, y, 13, "#c7d6ee", "center", "normal"); y += 24;
+  swatches = [];
+  COLOURS.forEach((c, i) => {
+    const cx = W / 2 + (i - 1) * 58;
+    swatches.push({ x: cx, y: y, r: 19 });
+    circle(cx, y, 19, i === colourIdx ? "#ffd700" : "rgba(255,255,255,0.35)");
+    circle(cx, y, 15, c.hex);
+  });
+  y += 38; text(COLOURS[colourIdx].name, W / 2, y, 14, "#ffffff", "center"); y += 32;
+  text("Tap LEFT or RIGHT to change lane", W / 2, y, 15, "#ffffff", "center", "normal"); y += 20;
+  text("(or swipe)", W / 2, y, 13, "#c7d6ee", "center", "normal"); y += 26;
+  text("Grab gifts. Dodge snowmen,", W / 2, y, 15, "#ffffff", "center", "normal"); y += 20;
+  text("candy canes & reindeer!", W / 2, y, 15, "#ffffff", "center", "normal"); y += 36;
+  ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 250); text("TAP TO START", W / 2, y, 26, "#7CFC00", "center"); ctx.globalAlpha = 1;
+  if (best > 0) text("Best: " + best, W / 2, y + 26, 14, "#ffd700", "center");
+}
+function drawOver() {
+  panel(150, 300);
+  text("GAME OVER", W / 2, 210, 36, "#ff6b6b", "center");
+  text("Score", W / 2, 254, 16, "#c7d6ee", "center", "normal");
+  text(String(Math.floor(S.score)), W / 2, 302, 48, "#ffffff", "center");
+  text(S.newBest ? "NEW BEST!" : "Best: " + best, W / 2, 338, 20, "#ffd700", "center");
+  text("Merry Christmas!", W / 2, 372, 16, "#7CFC00", "center", "normal");
+  if (performance.now() - lastStateChange > 600) { ctx.globalAlpha = 0.6 + 0.4 * Math.sin(performance.now() / 250); text("TAP TO RACE AGAIN", W / 2, 420, 20, "#ffffff", "center"); ctx.globalAlpha = 1; }
+}
+
+/* ---------- Showroom intro scene -------------------------------------- */
+function drawSanta(x, y, r, talk) {
+  ctx.save(); ctx.translate(x, y);
+  circle(0, 2, r, "#ffd7b5");                                              // face
+  ctx.fillStyle = "#ffffff"; ctx.beginPath(); ctx.ellipse(0, r * 0.55, r * 0.82, r * 0.55, 0, 0, Math.PI); ctx.fill();   // beard
+  ctx.fillStyle = "#d62828"; ctx.beginPath(); ctx.moveTo(-r, -r * 0.35); ctx.quadraticCurveTo(-r * 0.2, -r * 1.9, r * 0.95, -r * 1.25); ctx.lineTo(r, -r * 0.35); ctx.closePath(); ctx.fill();  // hat
+  ctx.fillStyle = "#ffffff"; rr(-r * 1.05, -r * 0.55, r * 2.1, r * 0.32, 5); ctx.fill();
+  circle(r * 0.95, -r * 1.25, r * 0.2, "#ffffff");
+  circle(-r * 0.32, -r * 0.05, r * 0.09, "#222"); circle(r * 0.32, -r * 0.05, r * 0.09, "#222");
+  circle(-r * 0.55, r * 0.2, r * 0.14, "rgba(255,120,120,0.55)"); circle(r * 0.55, r * 0.2, r * 0.14, "rgba(255,120,120,0.55)");
+  circle(0, r * 0.12, r * 0.13, "#e8a88a");
+  if (talk) { ctx.fillStyle = "#8b1a1a"; ctx.beginPath(); ctx.ellipse(0, r * 0.5, r * 0.2, r * 0.1 + Math.abs(Math.sin(introT * 14)) * r * 0.1, 0, 0, 6.28); ctx.fill(); }
+  ctx.restore();
+}
+function drawPhoto(card, x, y, w, h) {
+  // frame
+  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, "#f4f7fb"); g.addColorStop(1, "#cfd9e6");
+  ctx.fillStyle = g; rr(x, y, w, h, 14); ctx.fill();
+  ctx.save(); rr(x, y, w, h, 14); ctx.clip();
+  if (card.type === "race") {
+    ctx.fillStyle = "#262b36"; ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = "rgba(255,255,255,0.8)"; for (let yy = y + (introT * 60) % 50 - 50; yy < y + h; yy += 50) { ctx.fillRect(x + w / 3 - 2, yy, 4, 26); ctx.fillRect(x + 2 * w / 3 - 2, yy, 4, 26); }
+    drawC7(x + w / 2, y + h / 2 + 4, Math.sin(introT * 2) * 0.05, 1.45);
+  } else if (card.type === "specs") {
+    ctx.fillStyle = "#0e2a44"; ctx.fillRect(x, y, w, h);
+    const cw = (w - 36) / 2;
+    card.cols.forEach((col, i) => {
+      const cx = x + 12 + i * (cw + 12);
+      ctx.fillStyle = "rgba(255,255,255,0.09)"; rr(cx, y + 12, cw, h - 24, 10); ctx.fill();
+      plain(col.head, cx + cw / 2, y + 36, 13, i ? "#ffd700" : "#7fe0c8", "center", "bold");
+      col.lines.forEach((l, j) => {
+        const big = j === 0;
+        plain(l, cx + cw / 2, y + 68 + j * 34, big ? 17 : 13, "#ffffff", "center", big ? "bold" : "normal");
+      });
+    });
+  } else {
+    const rec = photos[card.img];
+    if (rec && rec.ok) {
+      const iw = rec.im.naturalWidth, ih = rec.im.naturalHeight, s = Math.min(w / iw, h / ih);
+      if (iw / ih > 1.2) { const s2 = Math.max(w / iw, h / ih); ctx.drawImage(rec.im, x + (w - iw * s2) / 2, y + (h - ih * s2) / 2, iw * s2, ih * s2); }   // wide photo: fill the frame
+      else ctx.drawImage(rec.im, x + (w - iw * s) / 2, y + (h - ih * s) / 2, iw * s, ih * s);                                                           // tall photo: show all of it
+    } else {                                                                              // photo missing/loading: cartoon stand-in
+      ctx.fillStyle = "#e8eef7"; ctx.fillRect(x, y, w, h);
+      drawC7(x + w / 2, y + h / 2 + 4, 0, 1.4);
+      plain(rec && rec.failed ? "photo not found" : "loading photo...", x + w / 2, y + h - 10, 11, "#6b7a90", "center");
+    }
+  }
+  ctx.restore();
+  ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 3; rr(x, y, w, h, 14); ctx.stroke();
+}
+function drawIntro() {
+  const card = INTRO.cards[introIdx], n = INTRO.cards.length;
+  // night sky + lights
+  const g = ctx.createLinearGradient(0, 0, 0, H); g.addColorStop(0, "#0b1d3a"); g.addColorStop(1, "#1c3d6e");
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#3b4a63"; ctx.lineWidth = 1.5; ctx.beginPath();
+  for (let i = 0; i <= 36; i++) { const x = i * 10, yy = 56 + Math.sin(i / 36 * Math.PI * 3) * 5; i ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); } ctx.stroke();
+  for (let i = 0; i <= 18; i++) { const x = i * 20, yy = 56 + Math.sin(i / 18 * Math.PI * 3) * 5; circle(x, yy + 4, 3.2, BULBS[m4(i + Math.floor(performance.now() / 400))]); }
+  text("MEET THE OMODA C7", W / 2, 34, 17, "#ffd700", "center");
+  drawPhoto(card, 20, 72, 320, 216);
+  text(card.title, W / 2, 320, 22, "#ffffff", "center");
+  // dialogue bubble
+  ctx.fillStyle = "#fffaf0"; rr(16, 334, 328, 150, 16); ctx.fill();
+  ctx.strokeStyle = "#ffd700"; ctx.lineWidth = 3; rr(16, 334, 328, 150, 16); ctx.stroke();
+  ctx.fillStyle = "#fffaf0"; ctx.beginPath(); ctx.moveTo(48, 483); ctx.lineTo(62, 483); ctx.lineTo(52, 504); ctx.closePath(); ctx.fill();
+  plain(INTRO.host.toUpperCase(), 30, 354, 11, "#b8860b", "left", "bold");
+  const shown = card.say.slice(0, Math.floor(introChars));
+  wrapLines(card.say, 296, 15, "normal");                                   // sets font for wrapping
+  const lines = wrapLines(card.say, 296, 15, "normal");
+  let count = 0, ly = 378;
+  for (const l of lines) {
+    const part = shown.slice(count, count + l.length + 1).slice(0, l.length);
+    plain(part, 30, ly, 15, "#1b2a41", "left", "normal"); count += l.length + 1; ly += 20;
+  }
+  drawSanta(46, 548, 24, introChars < card.say.length);
+  // NEXT button
+  const last = introIdx === n - 1, done = introChars >= card.say.length;
+  ctx.fillStyle = last ? "#2fbf4a" : "#d62828"; rr(190, 524, 150, 50, 25); ctx.fill();
+  ctx.strokeStyle = "#ffffff"; ctx.lineWidth = 2.5; rr(190, 524, 150, 50, 25); ctx.stroke();
+  ctx.globalAlpha = done ? 0.75 + 0.25 * Math.sin(performance.now() / 200) : 0.6;
+  plain(last ? "LET'S RACE!" : (done ? "NEXT" : "TAP"), 265, 556, 19, "#ffffff", "center", "bold"); ctx.globalAlpha = 1;
+  // dots + footer
+  for (let i = 0; i < n; i++) circle(W / 2 - (n - 1) * 8 + i * 16, 596, i === introIdx ? 4.5 : 3, i === introIdx ? "#ffd700" : "rgba(255,255,255,0.35)");
+  plain(INTRO.footer, W / 2, 626, 9.5, "rgba(255,255,255,0.6)", "center", "normal");
+  // skip + mute
+  ctx.fillStyle = "rgba(10,25,60,0.6)"; rr(W - 84, 12, 70, 28, 14); ctx.fill();
+  plain("SKIP >", W - 49, 31, 13, "#ffffff", "center", "bold");
+  drawMute(26);
+  drawSnow();
+}
+
+function draw() {
+  ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  if (state === "intro") { drawIntro(); return; }
+  ctx.save();
+  if (S.shake > 0) ctx.translate((Math.random() - 0.5) * S.shake * 28, (Math.random() - 0.5) * S.shake * 28);
+  drawWorld(); drawThings(); drawCar(); drawParts(); drawSnow();
+  ctx.restore();
+  if (state === "title") drawTitle();
+  else if (state === "over") drawOver();
+  else { drawHUD(); if (paused) { panel(250, 110); text("PAUSED", W / 2, 306, 34, "#ffffff", "center"); text("Tap to continue", W / 2, 338, 16, "#ffd700", "center"); } }
+  if (state !== "play") drawMute();
+}
+
+/* ---------------------------------------------------------------------
+   9. THE GAME LOOP  -  Input > Update > Draw > Sound, 60 times a second
+   --------------------------------------------------------------------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// test hook (used by trainers' automated checks; harmless in the live game)
+window.__kb = { CONFIG, INTRO, step: dt => { update(dt); }, draw, get S() { return S; }, get state() { return state; },
+                start: startRun, begin: beginFromTitle, introNext, introPrev, introSkip, get introIdx() { return introIdx; },
+                get introChars() { return introChars; }, photos, get colourIdx() { return colourIdx; }, COLOURS, get swatches() { return swatches; }, move: moveLane, hitbox, laneX, LANES, CAR_Y, setPaused: v => { paused = v; } };
+})();
+</script>
+</body>
+</html>
